@@ -1,47 +1,41 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
+
+/* ───────────────────────── Datos base ───────────────────────── */
 
 const EXERCISES_BY_GROUP = {
-  "Piernas":  [
-    "Cadera Abductor (🔓)",
-    "Cadera Aductor (🔒)",
-    "Extensión gemelos (↕️)",
-    "Extensión piernas (⬆️)",
-    "Femoral sentado (⬇️)",
-    "Femoral tumbado",
-    "Gluteo",
-    "Piernas (Pared delantera)",
-    "Sentadilla",
-    "Prensa",
-    "Extensión de cuádriceps",
-    "Curl femoral",
-    "Hip thrust",
-    "Zancadas", 
-    "Peso muerto rumano",
-    "Gemelos en máquina"
-  ],
   "Pecho":    ["Press banca", "Press inclinado", "Press declinado", "Aperturas", "Fondos en paralelas", "Crossover"],
   "Hombros":  ["Press militar", "Elevaciones laterales", "Elevaciones frontales", "Pájaros", "Press Arnold"],
   "Espalda":  ["Remo con barra", "Remo con mancuerna", "Dominadas", "Jalón al pecho", "Peso muerto", "Remo en polea"],
+  "Piernas":  ["Sentadilla", "Prensa", "Extensión de cuádriceps", "Curl femoral", "Hip thrust", "Zancadas", "Peso muerto rumano", "Gemelos en máquina"],
   "Bíceps":   ["Curl de bíceps", "Curl martillo", "Curl en polea", "Curl concentrado"],
   "Tríceps":  ["Press francés", "Extensión de tríceps", "Fondos en banco", "Tríceps en polea"],
   "Core":     ["Plancha", "Crunch", "Elevación de piernas", "Rueda abdominal", "Oblicuos"],
   "Cardio":   ["Cinta", "Bicicleta estática", "Elíptica", "Remo ergómetro", "Escaladora"],
 };
-
 const ALL_GROUPS = Object.keys(EXERCISES_BY_GROUP);
 
 const GROUP_COLORS = {
-  "Pecho":    "#ef4444",
-  "Hombros":  "#f97316",
-  "Espalda":  "#3b82f6",
-  "Piernas":  "#22c55e",
-  "Bíceps":   "#a855f7",
-  "Tríceps":  "#ec4899",
-  "Core":     "#eab308",
-  "Cardio":   "#06b6d4",
+  "Pecho": "#ef4444", "Hombros": "#f97316", "Espalda": "#3b82f6", "Piernas": "#22c55e",
+  "Bíceps": "#a855f7", "Tríceps": "#ec4899", "Core": "#eab308", "Cardio": "#06b6d4",
 };
 
-const STORAGE_KEY = "gym-journal-v2";
+const STORAGE_KEY = "gym-journal-v2"; // mismo formato que antes: no se pierde nada
+const THEME_KEY = "gym-theme";
+
+/* ───────────────────────── Utilidades ───────────────────────── */
+
+const pad = n => String(n).padStart(2, "0");
+const dateStr = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const todayStr = () => dateStr(new Date()); // fecha local (antes usaba UTC)
+const parseDate = s => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const addDays = (s, n) => { const d = parseDate(s); d.setDate(d.getDate() + n); return dateStr(d); };
+const weekDays = s => { const dow = (parseDate(s).getDay() + 6) % 7; return Array.from({ length: 7 }, (_, i) => addDays(s, i - dow)); };
+const DOW = ["L", "M", "X", "J", "V", "S", "D"];
+const fmtShort = s => { const [, m, d] = s.split("-"); return `${d}/${m}`; };
+const fmtNum = n => Math.round(n).toLocaleString("es-ES");
+const fmtDec = n => n.toLocaleString("es-ES", { maximumFractionDigits: 1 });
+const num = v => parseFloat(v) || 0;
+const norm = t => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 function loadData() {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; } catch { return {}; }
@@ -49,19 +43,24 @@ function loadData() {
 function saveData(d) {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(d)); } catch {}
 }
-function todayStr() {
-  return new Date().toISOString().slice(0, 10);
-}
-function formatDate(str) {
-  const [y, m, d] = str.split("-");
-  return `${d}/${m}/${y}`;
+
+const exVolume = ex => ex.sets.reduce((s, set) => (set.weight && set.reps) ? s + num(set.weight) * num(set.reps) : s, 0);
+const sessionVolume = s => s.exercises.reduce((n, e) => n + exVolume(e), 0);
+const sessionSets = s => s.exercises.reduce((n, e) => n + e.sets.length, 0);
+
+function setText(ex, set) {
+  if (ex.group === "Cardio") return [set.minutes && `${set.minutes} min`, set.km && `${set.km} km`].filter(Boolean).join(" · ");
+  if (set.weight && set.reps) return `${set.weight} kg × ${set.reps}`;
+  if (set.weight) return `${set.weight} kg`;
+  if (set.reps) return `× ${set.reps}`;
+  return "";
 }
 
-// Returns { date, maxWeight, sets } of the last time the exercise was done before `beforeDate`
-function getLastSession(data, exerciseName, beforeDate) {
-  const dates = Object.keys(data).filter(d => d < beforeDate).sort((a, b) => b.localeCompare(a));
+// Última vez (antes de `before`) que se hizo el ejercicio
+function getLastSession(data, name, before) {
+  const dates = Object.keys(data).filter(d => d < before).sort((a, b) => b.localeCompare(a));
   for (const date of dates) {
-    const ex = data[date].exercises?.find(e => e.name === exerciseName);
+    const ex = data[date].exercises?.find(e => e.name === name);
     if (ex && ex.sets?.length) {
       const maxWeight = Math.max(...ex.sets.map(s => parseFloat(s.weight) || 0));
       return { date, maxWeight: maxWeight > 0 ? maxWeight : null, sets: ex.sets };
@@ -70,710 +69,580 @@ function getLastSession(data, exerciseName, beforeDate) {
   return null;
 }
 
-// Returns array of { date, maxWeight } for charting
-function getProgressHistory(data, exerciseName) {
-  return Object.keys(data)
-    .sort((a, b) => a.localeCompare(b))
-    .map(date => {
-      const ex = data[date].exercises?.find(e => e.name === exerciseName);
-      if (!ex) return null;
-      const maxWeight = Math.max(...ex.sets.map(s => parseFloat(s.weight) || 0));
-      const totalReps = ex.sets.reduce((n, s) => n + (parseInt(s.reps) || 0), 0);
-      return maxWeight > 0 ? { date, maxWeight, totalReps } : null;
-    })
-    .filter(Boolean);
+// Evolución para la gráfica
+function getProgressHistory(data, name) {
+  return Object.keys(data).sort((a, b) => a.localeCompare(b)).map(date => {
+    const ex = data[date].exercises?.find(e => e.name === name);
+    if (!ex) return null;
+    const maxWeight = Math.max(...ex.sets.map(s => parseFloat(s.weight) || 0));
+    return maxWeight > 0 ? { date, maxWeight, volume: exVolume(ex) } : null;
+  }).filter(Boolean);
 }
 
-export default function GymTracker() {
-  const [data, setData] = useState({});
-  const [view, setView] = useState("today");
+/* ───────────────────────── Iconos ───────────────────────── */
+
+const ICONS = {
+  dumbbell: <path d="M6.5 6.5v11M17.5 6.5v11M3.5 9v6M20.5 9v6M6.5 12h11" />,
+  calendar: <><rect x="3" y="4.5" width="18" height="16" rx="3" /><path d="M3 9.5h18M8 2.5v4M16 2.5v4" /></>,
+  sliders: <><path d="M4 6h8M18 6h2M4 12h2M12 12h8M4 18h9M19 18h1" /><circle cx="15" cy="6" r="2.2" /><circle cx="9" cy="12" r="2.2" /><circle cx="16" cy="18" r="2.2" /></>,
+  plus: <path d="M12 5v14M5 12h14" />,
+  minus: <path d="M5 12h14" />,
+  chevDown: <path d="m6 9 6 6 6-6" />,
+  chevLeft: <path d="m15 18-6-6 6-6" />,
+  chevRight: <path d="m9 18 6-6-6-6" />,
+  check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
+  trash: <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12.5A1.5 1.5 0 0 0 8.5 21h7a1.5 1.5 0 0 0 1.5-1.5L18 7M9 7V4.5h6V7" />,
+  chart: <><path d="M4 4v16h16" /><path d="m8 15 4-4 3 3 5-6" /></>,
+  x: <path d="m6 6 12 12M18 6 6 18" />,
+  download: <path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14" />,
+  upload: <path d="M12 16V5m0 0-4 4m4-4 4 4M5 20h14" />,
+  edit: <path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z" />,
+};
+function Icon({ name, size = 24, className }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor"
+      strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      {ICONS[name]}
+    </svg>
+  );
+}
+
+/* ───────────────────────── Componentes ───────────────────────── */
+
+function Sheet({ title, onClose, children }) {
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="sheet" onClick={e => e.stopPropagation()} role="dialog" aria-label={title}>
+        <div className="grab" />
+        <div className="sheet-head">
+          <h2>{title}</h2>
+          <button className="icon-btn" onClick={onClose} aria-label="Cerrar"><Icon name="x" /></button>
+        </div>
+        <div className="sheet-body">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+function ExerciseCard({ ex, last, collapsed, onToggle, onRemove, onProgress, onPatch, onAddSet, onRemoveSet }) {
+  const color = GROUP_COLORS[ex.group] || "#64748b";
+  const isCardio = ex.group === "Cardio";
+  const fields = isCardio ? [["minutes", "MIN"], ["km", "KM"]] : [["weight", "KG"], ["reps", "REPS"]];
+  const maxW = Math.max(0, ...ex.sets.map(s => num(s.weight)));
+  const doneCount = ex.sets.filter(s => s.done).length;
+
+  return (
+    <section className="card ex" style={{ "--c": color }}>
+      <div className="ex-head" onClick={onToggle}>
+        <div className="ex-title">
+          <h3>{ex.name}</h3>
+          <div className="meta">
+            <span className="chip">{ex.group}</span>
+            {collapsed ? (
+              <span>{ex.sets.length} series{maxW > 0 ? ` · máx ${fmtDec(maxW)} kg` : ""}{doneCount ? ` · ${doneCount} ✓` : ""}</span>
+            ) : last?.maxWeight ? (
+              <span>Última vez: {fmtDec(last.maxWeight)} kg</span>
+            ) : null}
+          </div>
+        </div>
+        <button className="icon-btn" onClick={e => { e.stopPropagation(); onProgress(); }} aria-label="Ver progreso"><Icon name="chart" size={22} /></button>
+        <button className="icon-btn" onClick={e => { e.stopPropagation(); onRemove(); }} aria-label="Quitar ejercicio"><Icon name="trash" size={22} /></button>
+        <Icon name="chevDown" size={22} className={"chev" + (collapsed ? "" : " open")} />
+      </div>
+
+      {!collapsed && (
+        <div className="sets">
+          <div className="srow head">
+            <span>#</span><span>ANTERIOR</span><span>{fields[0][1]}</span><span>{fields[1][1]}</span><span />
+          </div>
+
+          {ex.sets.map((set, si) => {
+            const p = last?.sets?.[si];
+            const prevTxt = p
+              ? (isCardio
+                  ? [p.minutes && `${p.minutes}′`, p.km && `${p.km}km`].filter(Boolean).join(" ")
+                  : (p.weight || p.reps) ? `${p.weight || "–"} × ${p.reps || "–"}` : "")
+              : "";
+            return (
+              <div className={"srow" + (set.done ? " done" : "")} key={si}>
+                <span className="idx">{si + 1}</span>
+                <button className="prev" disabled={!prevTxt}
+                  onClick={() => onPatch(si, { [fields[0][0]]: p[fields[0][0]] ?? "", [fields[1][0]]: p[fields[1][0]] ?? "" })}
+                  aria-label="Copiar serie anterior">{prevTxt || "—"}</button>
+                {fields.map(([key]) => (
+                  <input key={key} className="field" type="number" inputMode="decimal"
+                    value={set[key] ?? ""} placeholder={p?.[key] || "0"}
+                    onFocus={e => e.target.select()}
+                    onChange={e => onPatch(si, { [key]: e.target.value })} />
+                ))}
+                <button className="check" onClick={() => onPatch(si, { done: !set.done })} aria-label="Marcar serie hecha">
+                  <Icon name="check" size={26} />
+                </button>
+              </div>
+            );
+          })}
+
+          <div className="set-actions">
+            <button className="btn-soft" onClick={onAddSet}><Icon name="plus" size={20} /> Añadir serie</button>
+            {ex.sets.length > 1 && (
+              <button className="btn-soft small" onClick={onRemoveSet} aria-label="Quitar última serie"><Icon name="minus" size={20} /></button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ProgressChart({ points, unit }) {
+  if (points.length < 2) {
+    return (
+      <div className="empty" style={{ padding: "28px 8px" }}>
+        <h2>Aún no hay progresión</h2>
+        <p>Necesitas al menos 2 sesiones con peso registrado.</p>
+      </div>
+    );
+  }
+  const W = 340, H = 200, PL = 46, PR = 16, PT = 24, PB = 30;
+  const vals = points.map(p => p.value);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  if (lo === hi) { lo -= 1; hi += 1; }
+  const pad10 = (hi - lo) * 0.12; lo -= pad10; hi += pad10;
+  const cw = W - PL - PR, ch = H - PT - PB;
+  const X = i => PL + (i / (points.length - 1)) * cw;
+  const Y = v => PT + ch - ((v - lo) / (hi - lo)) * ch;
+  const pts = points.map((p, i) => ({ ...p, x: X(i), y: Y(p.value) }));
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+  const area = `${line} L${pts[pts.length - 1].x} ${PT + ch} L${pts[0].x} ${PT + ch}Z`;
+  const ticks = [0, 1, 2, 3].map(i => lo + ((hi - lo) * i) / 3);
+  const lastPt = pts[pts.length - 1];
+  const txt = { fontFamily: "Jakarta, sans-serif", fontSize: 11, fontWeight: 700, fill: "var(--muted)" };
+
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} width="100%" style={{ display: "block" }}>
+      <defs>
+        <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" style={{ stopColor: "var(--accent)", stopOpacity: 0.32 }} />
+          <stop offset="1" style={{ stopColor: "var(--accent)", stopOpacity: 0 }} />
+        </linearGradient>
+      </defs>
+      {ticks.map((t, i) => (
+        <g key={i}>
+          <line x1={PL} x2={W - PR} y1={Y(t)} y2={Y(t)} style={{ stroke: "var(--border)", strokeWidth: 1 }} />
+          <text x={PL - 8} y={Y(t) + 4} textAnchor="end" style={txt}>{fmtNum(t)}</text>
+        </g>
+      ))}
+      <path d={area} fill="url(#area)" />
+      <path d={line} fill="none" strokeLinejoin="round" strokeLinecap="round" style={{ stroke: "var(--accent)", strokeWidth: 3 }} />
+      {pts.map((p, i) => (
+        <circle key={i} cx={p.x} cy={p.y} r={i === pts.length - 1 ? 6 : 4}
+          style={{ fill: "var(--accent)", stroke: "var(--card)", strokeWidth: 2 }} />
+      ))}
+      <text x={lastPt.x} y={lastPt.y - 12} textAnchor="end" style={{ ...txt, fill: "var(--text)", fontSize: 13, fontWeight: 800 }}>
+        {fmtDec(lastPt.value)} {unit}
+      </text>
+      <text x={PL} y={H - 8} textAnchor="start" style={txt}>{fmtShort(points[0].date)}</text>
+      <text x={W - PR} y={H - 8} textAnchor="end" style={txt}>{fmtShort(points[points.length - 1].date)}</text>
+    </svg>
+  );
+}
+
+/* ───────────────────────── App ───────────────────────── */
+
+export default function App() {
+  const [data, setData] = useState(loadData);
+  const [tab, setTab] = useState("train");
   const [selectedDate, setSelectedDate] = useState(todayStr());
-  const [showAddExercise, setShowAddExercise] = useState(false);
-  const [addTab, setAddTab] = useState("list"); // "list" | "custom"
-  const [filterGroup, setFilterGroup] = useState("Piernas");
-  const [customName, setCustomName] = useState("");
-  const [customGroup, setCustomGroup] = useState("Piernas");
-  const [notification, setNotification] = useState(null);
+  const [sheet, setSheet] = useState(null);            // "add" | null
   const [progressEx, setProgressEx] = useState(null);
-  const [collapsedEx, setCollapsedEx] = useState({});
-  const [collapsedHistory, setCollapsedHistory] = useState({}); // exercise name for chart modal
+  const [metric, setMetric] = useState("peso");
+  const [collapsed, setCollapsed] = useState({});
+  const [openHist, setOpenHist] = useState({});
+  const [toast, setToast] = useState(null);
+  const [typing, setTyping] = useState(false);
+  const [theme, setTheme] = useState(() => { try { return localStorage.getItem(THEME_KEY) || "auto"; } catch { return "auto"; } });
 
-  useEffect(() => { setData(loadData()); }, []);
+  // selector de ejercicios
+  const [query, setQuery] = useState("");
+  const [filterGroup, setFilterGroup] = useState("Todos");
+  const [customName, setCustomName] = useState("");
+  const [customGroup, setCustomGroup] = useState("Pecho");
 
-  function getSession(date) {
-    return data[date] || { exercises: [], notes: "" };
-  }
-  function updateSession(date, session) {
-    const nd = { ...data, [date]: session };
-    setData(nd);
-    saveData(nd);
-  }
-  function notify(msg) {
-    setNotification(msg);
-    setTimeout(() => setNotification(null), 1800);
-  }
+  /* Tema */
+  useEffect(() => {
+    const r = document.documentElement;
+    if (theme === "auto") r.removeAttribute("data-theme"); else r.setAttribute("data-theme", theme);
+    try { localStorage.setItem(THEME_KEY, theme); } catch {}
+    const dark = theme === "dark" || (theme === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0a0f1e" : "#f3f5fa");
+  }, [theme]);
 
+  /* Oculta la barra inferior mientras se escribe (el teclado ocupa mucho en el móvil) */
+  useEffect(() => {
+    const isField = t => t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA");
+    const on = e => isField(e.target) && setTyping(true);
+    const off = () => setTimeout(() => !isField(document.activeElement) && setTyping(false), 60);
+    document.addEventListener("focusin", on);
+    document.addEventListener("focusout", off);
+    return () => { document.removeEventListener("focusin", on); document.removeEventListener("focusout", off); };
+  }, []);
+
+  function notify(msg) { setToast(msg); setTimeout(() => setToast(null), 1800); }
+  function commit(nd) { setData(nd); saveData(nd); }
+  const getSession = date => data[date] || { exercises: [], notes: "" };
+  const updateSession = (date, s) => commit({ ...data, [date]: s });
+
+  const session = getSession(selectedDate);
+  const today = todayStr();
+
+  /* Catálogo: lista base + los ejercicios propios que ya has usado, ordenados por uso */
+  const catalog = useMemo(() => {
+    const m = new Map();
+    ALL_GROUPS.forEach(g => EXERCISES_BY_GROUP[g].forEach(n => m.set(n, { name: n, group: g, count: 0 })));
+    Object.values(data).forEach(s => s.exercises?.forEach(e => {
+      const x = m.get(e.name);
+      if (x) x.count++;
+      else m.set(e.name, { name: e.name, group: ALL_GROUPS.includes(e.group) ? e.group : "Core", count: 1 });
+    }));
+    return [...m.values()].sort((a, b) => b.count - a.count);
+  }, [data]);
+
+  /* ── Acciones de la sesión ── */
   function addExercise(name, group) {
-    const session = getSession(selectedDate);
-    if (session.exercises.find(e => e.name === name)) { notify("Ya está en la sesión"); return; }
-    const isCardio = group === "Cardio";
-    const entry = isCardio
-      ? { name, group, sets: [{ minutes: "", km: "" }] }
-      : { name, group, sets: [{ weight: "", reps: "" }] };
-    updateSession(selectedDate, { ...session, exercises: [...session.exercises, entry] });
-    setShowAddExercise(false);
-    notify("Añadido ✓");
+    if (session.exercises.some(e => e.name === name)) { notify("Ya está en la sesión"); return; }
+    const sets = group === "Cardio" ? [{ minutes: "", km: "" }] : [{ weight: "", reps: "" }];
+    updateSession(selectedDate, { ...session, exercises: [...session.exercises, { name, group, sets }] });
+    setSheet(null); setQuery(""); setCustomName("");
+    notify("Ejercicio añadido");
   }
-
-  function addCustomExercise() {
-    if (!customName.trim()) return;
-    addExercise(customName.trim(), customGroup);
-    setCustomName("");
-  }
-
   function removeExercise(i) {
-    const s = getSession(selectedDate);
-    updateSession(selectedDate, { ...s, exercises: s.exercises.filter((_, idx) => idx !== i) });
+    const ex = session.exercises[i];
+    const hasData = ex.sets.some(s => s.weight || s.reps || s.minutes || s.km);
+    if (hasData && !window.confirm(`¿Quitar «${ex.name}» de esta sesión?`)) return;
+    updateSession(selectedDate, { ...session, exercises: session.exercises.filter((_, k) => k !== i) });
   }
-
+  function patchSet(exIdx, setIdx, patch) {
+    const exercises = session.exercises.map((e, i) => i !== exIdx ? e :
+      { ...e, sets: e.sets.map((s, j) => j === setIdx ? { ...s, ...patch } : s) });
+    updateSession(selectedDate, { ...session, exercises });
+  }
   function addSet(exIdx) {
-    const s = getSession(selectedDate);
-    const ex = s.exercises[exIdx];
-    const last = ex.sets[ex.sets.length - 1];
-    const exercises = s.exercises.map((e, i) =>
-      i === exIdx ? { ...e, sets: [...e.sets, { ...last }] } : e
-    );
-    updateSession(selectedDate, { ...s, exercises });
-  }
-
-  function removeSet(exIdx, setIdx) {
-    const s = getSession(selectedDate);
-    if (s.exercises[exIdx].sets.length === 1) return;
-    const exercises = s.exercises.map((e, i) =>
-      i === exIdx ? { ...e, sets: e.sets.filter((_, j) => j !== setIdx) } : e
-    );
-    updateSession(selectedDate, { ...s, exercises });
-  }
-
-  function updateSet(exIdx, setIdx, field, value) {
-    const s = getSession(selectedDate);
-    const exercises = s.exercises.map((e, i) => {
+    const exercises = session.exercises.map((e, i) => {
       if (i !== exIdx) return e;
-      return { ...e, sets: e.sets.map((set, j) => j === setIdx ? { ...set, [field]: value } : set) };
+      return { ...e, sets: [...e.sets, { ...e.sets[e.sets.length - 1], done: false }] };
     });
-    updateSession(selectedDate, { ...s, exercises });
+    updateSession(selectedDate, { ...session, exercises });
   }
-
-  function updateNotes(val) {
-    const s = getSession(selectedDate);
-    updateSession(selectedDate, { ...s, notes: val });
+  function removeLastSet(exIdx) {
+    const exercises = session.exercises.map((e, i) =>
+      i !== exIdx || e.sets.length < 2 ? e : { ...e, sets: e.sets.slice(0, -1) });
+    updateSession(selectedDate, { ...session, exercises });
   }
-
   function deleteSession(date) {
-    const nd = { ...data };
-    delete nd[date];
-    setData(nd);
-    saveData(nd);
-    notify("Sesión eliminada");
+    if (!window.confirm(`¿Eliminar la sesión del ${fmtShort(date)}?`)) return;
+    const nd = { ...data }; delete nd[date]; commit(nd); notify("Sesión eliminada");
   }
 
+  /* ── Exportar / importar ── */
   function exportData() {
-    const json = JSON.stringify(data, null, 2);
-    const blob = new Blob([json], { type: "application/json" });
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
-    a.href = url;
-    a.download = `gimnasio-${todayStr()}.json`;
-    a.click();
+    a.href = url; a.download = `gimnasio-${todayStr()}.json`; a.click();
     URL.revokeObjectURL(url);
-    notify("Exportado ✓");
+    notify("Copia exportada");
   }
-
   function importData(e) {
     const file = e.target.files[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (ev) => {
+    reader.onload = ev => {
       try {
         const imported = JSON.parse(ev.target.result);
-        if (typeof imported !== "object" || Array.isArray(imported)) throw new Error();
-        const merged = { ...data, ...imported };
-        setData(merged);
-        saveData(merged);
-        notify(`Importado: ${Object.keys(imported).length} sesiones ✓`);
-      } catch {
-        notify("Error al leer el archivo");
-      }
+        if (!imported || typeof imported !== "object" || Array.isArray(imported)) throw new Error();
+        if (!Object.values(imported).every(s => s && Array.isArray(s.exercises))) throw new Error();
+        commit({ ...data, ...imported });
+        notify(`Importadas ${Object.keys(imported).length} sesiones`);
+      } catch { notify("Archivo no válido"); }
     };
     reader.readAsText(file);
     e.target.value = "";
   }
 
-  const session = getSession(selectedDate);
-  const sortedDates = Object.keys(data).sort((a, b) => b.localeCompare(a));
-  const totalVolume = session.exercises.reduce((sum, ex) =>
-    sum + ex.sets.reduce((s, set) =>
-      (set.weight && set.reps) ? s + parseFloat(set.weight) * parseInt(set.reps) : s, 0), 0);
+  /* ── Derivados ── */
+  const days = weekDays(selectedDate);
+  const hasSession = d => (data[d]?.exercises?.length || 0) > 0;
+  const vol = sessionVolume(session);
+  const sortedDates = Object.keys(data).filter(d => data[d].exercises?.length || data[d].notes).sort((a, b) => b.localeCompare(a));
+  const monthsGrouped = sortedDates.reduce((acc, d) => {
+    const k = d.slice(0, 7); (acc[k] = acc[k] || []).push(d); return acc;
+  }, {});
+
+  const pickerList = catalog.filter(c =>
+    (filterGroup === "Todos" || c.group === filterGroup) && norm(c.name).includes(norm(query.trim())));
+
+  const progHistory = progressEx ? getProgressHistory(data, progressEx) : [];
+  const chartPoints = progHistory.map(h => ({ date: h.date, value: metric === "peso" ? h.maxWeight : h.volume }));
+  const chartUnit = "kg";
+  const cVals = chartPoints.map(p => p.value);
+  const change = cVals.length > 1 ? cVals[cVals.length - 1] - cVals[0] : 0;
+
+  const headTitle = selectedDate === today ? "Hoy"
+    : parseDate(selectedDate).toLocaleDateString("es-ES", { weekday: "long" });
+  const headSub = parseDate(selectedDate).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" });
 
   return (
-    <div style={{
-      minHeight: "100dvh",
-      background: "#0a0a0a",
-      color: "#f5f0e8",
-      fontFamily: "'Courier New', monospace",
-      paddingBottom: 80,
-      maxWidth: 480,
-      margin: "0 auto",
-    }}>
+    <div className={"app" + (typing ? " typing" : "")}>
 
-      {/* Header */}
-      <div style={{
-        borderBottom: "1px solid #2a2a2a",
-        padding: "env(safe-area-inset-top, 16px) 20px 16px",
-        paddingTop: "max(env(safe-area-inset-top), 20px)",
-        display: "flex", justifyContent: "space-between", alignItems: "flex-end"
-      }}>
-        <div>
-          <div style={{ fontSize: 9, letterSpacing: 4, color: "#999", marginBottom: 3 }}>DIARIO DE</div>
-          <div style={{ fontSize: 24, fontWeight: 700, letterSpacing: -1 }}>ENTRENAMIENTO</div>
-        </div>
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
-          <div style={{ fontSize: 11, color: "#999" }}>{formatDate(todayStr())}</div>
-          <div style={{ display: "flex", gap: 6 }}>
-            <button onClick={exportData} style={{
-              background: "none", border: "1px solid #333", color: "#aaa",
-              fontFamily: "inherit", fontSize: 8, letterSpacing: 2,
-              padding: "4px 8px", cursor: "pointer", borderRadius: 1
-            }}>EXPORTAR</button>
-            <label style={{
-              border: "1px solid #333", color: "#aaa",
-              fontFamily: "inherit", fontSize: 8, letterSpacing: 2,
-              padding: "4px 8px", cursor: "pointer", borderRadius: 1
-            }}>
-              IMPORTAR
-              <input type="file" accept=".json" onChange={importData} style={{ display: "none" }} />
-            </label>
+      {/* ═════════ ENTRENO ═════════ */}
+      {tab === "train" && (<>
+        <header className="top">
+          <div>
+            <div className="eyebrow">{headSub}</div>
+            <h1>{headTitle}</h1>
           </div>
+          {selectedDate !== today && <button className="pill-btn" onClick={() => setSelectedDate(today)}>Ir a hoy</button>}
+        </header>
+
+        <div className="week">
+          <button className="arrow" onClick={() => setSelectedDate(addDays(selectedDate, -7))} aria-label="Semana anterior"><Icon name="chevLeft" /></button>
+          <div className="days">
+            {days.map((d, i) => (
+              <button key={d} className={"day" + (d === selectedDate ? " sel" : "") + (d === today ? " today" : "")}
+                onClick={() => setSelectedDate(d)}>
+                <span className="dow">{DOW[i]}</span>
+                <span className="dnum">{Number(d.slice(8))}</span>
+                {hasSession(d) && <span className="dot" />}
+              </button>
+            ))}
+          </div>
+          <button className="arrow" onClick={() => setSelectedDate(addDays(selectedDate, 7))} aria-label="Semana siguiente"><Icon name="chevRight" /></button>
         </div>
-      </div>
 
-      {/* Notification */}
-      {notification && (
-        <div style={{
-          position: "fixed", top: 16, left: "50%", transform: "translateX(-50%)",
-          background: "#1a1a1a", border: "1px solid #444", color: "#f5f0e8",
-          padding: "8px 20px", borderRadius: 2, fontSize: 11, letterSpacing: 2,
-          zIndex: 1000, whiteSpace: "nowrap", pointerEvents: "none"
-        }}>{notification}</div>
-      )}
+        {session.exercises.length > 0 && (
+          <div className="stats">
+            <div className="stat"><b>{session.exercises.length}</b><span>Ejercicios</span></div>
+            <div className="stat"><b>{sessionSets(session)}</b><span>Series</span></div>
+            <div className="stat"><b>{fmtNum(vol)}</b><span>Volumen kg</span></div>
+          </div>
+        )}
 
-      {/* Tabs */}
-      <div style={{ display: "flex", borderBottom: "1px solid #2a2a2a", padding: "0 20px" }}>
-        {[["today", "HOY"], ["history", "HISTORIAL"]].map(([key, label]) => (
-          <button key={key} onClick={() => setView(key)} style={{
-            background: "none", border: "none",
-            color: view === key ? "#f5f0e8" : "#999",
-            fontFamily: "inherit", fontSize: 10, letterSpacing: 3,
-            padding: "13px 16px 11px", cursor: "pointer",
-            borderBottom: view === key ? "2px solid #f5f0e8" : "2px solid transparent",
-            marginBottom: -1
-          }}>{label}</button>
+        {session.exercises.length === 0 ? (
+          <div className="empty">
+            <div className="ico"><Icon name="dumbbell" size={40} /></div>
+            <h2>Sin ejercicios todavía</h2>
+            <p>Añade el primero para empezar a registrar tu entreno.</p>
+          </div>
+        ) : session.exercises.map((ex, i) => (
+          <ExerciseCard key={ex.name} ex={ex}
+            last={getLastSession(data, ex.name, selectedDate)}
+            collapsed={!!collapsed[`${selectedDate}|${ex.name}`]}
+            onToggle={() => setCollapsed(c => ({ ...c, [`${selectedDate}|${ex.name}`]: !c[`${selectedDate}|${ex.name}`] }))}
+            onRemove={() => removeExercise(i)}
+            onProgress={() => setProgressEx(ex.name)}
+            onPatch={(si, patch) => patchSet(i, si, patch)}
+            onAddSet={() => addSet(i)}
+            onRemoveSet={() => removeLastSet(i)} />
         ))}
-      </div>
 
-      {/* ── TODAY VIEW ── */}
-      {view === "today" && (
-        <div style={{ padding: "0 20px" }}>
+        <div className="label">Notas del día</div>
+        <textarea className="notes" value={session.notes}
+          onChange={e => updateSession(selectedDate, { ...session, notes: e.target.value })}
+          placeholder="Sensaciones, récords, peso corporal…" />
 
-          {/* Date picker */}
-          <div style={{ padding: "14px 0 8px", display: "flex", alignItems: "center", gap: 10 }}>
-            <span style={{ fontSize: 9, letterSpacing: 3, color: "#999" }}>SESIÓN</span>
-            <input type="date" value={selectedDate}
-              onChange={e => setSelectedDate(e.target.value)}
-              style={{
-                background: "none", border: "none", color: "#f5f0e8",
-                fontFamily: "inherit", fontSize: 13, cursor: "pointer", outline: "none"
-              }}
-            />
+        <div className="cta">
+          <button onClick={() => { setCustomGroup(filterGroup === "Todos" ? "Pecho" : filterGroup); setSheet("add"); }}>
+            <Icon name="plus" size={24} /> Añadir ejercicio
+          </button>
+        </div>
+      </>)}
+
+      {/* ═════════ HISTORIAL ═════════ */}
+      {tab === "history" && (<>
+        <header className="top">
+          <div>
+            <div className="eyebrow">{sortedDates.length} sesiones</div>
+            <h1>Historial</h1>
           </div>
+        </header>
 
-          {/* Stats */}
-          {session.exercises.length > 0 && (
-            <div style={{
-              display: "flex", gap: 20, padding: "8px 0 14px",
-              borderBottom: "1px solid #141414", marginBottom: 8
-            }}>
-              <Stat label="Ejercicios" value={session.exercises.length} />
-              <Stat label="Series" value={session.exercises.reduce((n, e) => n + e.sets.length, 0)} />
-              {totalVolume > 0 && <Stat label="Volumen kg" value={Math.round(totalVolume).toLocaleString()} />}
-            </div>
-          )}
+        {sortedDates.length === 0 && (
+          <div className="empty">
+            <div className="ico"><Icon name="calendar" size={40} /></div>
+            <h2>Todavía no hay sesiones</h2>
+            <p>Cuando registres un entreno aparecerá aquí.</p>
+          </div>
+        )}
 
-          {/* Exercise list */}
-          {session.exercises.length === 0 ? (
-            <div style={{ textAlign: "center", padding: "50px 0", color: "#aaa" }}>
-              <div style={{ fontSize: 32, marginBottom: 10 }}>—</div>
-              <div style={{ fontSize: 10, letterSpacing: 3 }}>SIN EJERCICIOS</div>
-            </div>
-          ) : (
-            session.exercises.map((ex, exIdx) => {
-              const color = GROUP_COLORS[ex.group] || "#888";
-              const isCardio = ex.group === "Cardio";
-              const last = !isCardio ? getLastSession(data, ex.name, selectedDate) : null;
-              const history = !isCardio ? getProgressHistory(data, ex.name) : [];
-              const collapsed = collapsedEx[exIdx];
-              // Summary of sets for collapsed view
-              const setSummary = !isCardio
-                ? ex.sets.map(s => [s.weight && `${s.weight}kg`, s.reps && `×${s.reps}`].filter(Boolean).join("")).filter(Boolean).join("  ")
-                : ex.sets.map(s => [s.minutes && `${s.minutes}min`, s.km && `${s.km}km`].filter(Boolean).join(" ")).filter(Boolean).join("  ");
+        {Object.keys(monthsGrouped).map(mk => (
+          <div key={mk}>
+            <div className="month">{parseDate(mk + "-01").toLocaleDateString("es-ES", { month: "long", year: "numeric" })}</div>
+            {monthsGrouped[mk].map(date => {
+              const s = data[date];
+              const open = openHist[date] ?? date === sortedDates[0];
+              const groups = [...new Set(s.exercises.map(e => e.group).filter(Boolean))];
+              const v = sessionVolume(s);
+              const d = parseDate(date);
               return (
-                <div key={exIdx} style={{
-                  borderLeft: `2px solid ${color}`, paddingLeft: 14,
-                  marginBottom: 14, paddingTop: 2
-                }}>
-                  {/* Header row — always visible, click to collapse */}
-                  <div
-                    onClick={() => setCollapsedEx(prev => ({ ...prev, [exIdx]: !prev[exIdx] }))}
-                    style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: collapsed ? 0 : 10, cursor: "pointer" }}
-                  >
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                        <span style={{ fontSize: 14, fontWeight: 700 }}>{ex.name}</span>
-                        <span style={{ fontSize: 10, color: "#555", lineHeight: 1 }}>{collapsed ? "▶" : "▼"}</span>
+                <section className="card" key={date}>
+                  <div className="hist-head" onClick={() => setOpenHist(o => ({ ...o, [date]: !open }))}>
+                    <div className="datebox">
+                      <b>{d.getDate()}</b>
+                      <span>{d.toLocaleDateString("es-ES", { weekday: "short" }).replace(".", "")}</span>
+                    </div>
+                    <div className="hist-sum">
+                      <div className="chips">
+                        {groups.map(g => <span key={g} className="chip" style={{ "--c": GROUP_COLORS[g] }}>{g}</span>)}
                       </div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 3, flexWrap: "wrap" }}>
-                        <span style={{ fontSize: 9, letterSpacing: 3, color }}>{(ex.group || "").toUpperCase()}</span>
-                        {collapsed && setSummary && (
-                          <span style={{ fontSize: 10, color: "#888" }}>{setSummary}</span>
-                        )}
-                        {!collapsed && last?.maxWeight && (
-                          <span style={{ fontSize: 10, color: "#aaa" }}>
-                            última vez: <span style={{ color: "#888" }}>{last.maxWeight}kg</span>
-                            <span style={{ color: "#777" }}> ({formatDate(last.date)})</span>
-                          </span>
-                        )}
+                      <div className="line">
+                        {s.exercises.length} ejercicios · {sessionSets(s)} series{v > 0 ? ` · ${fmtNum(v)} kg` : ""}
                       </div>
                     </div>
-                    <div style={{ display: "flex", gap: 4, alignItems: "center" }} onClick={e => e.stopPropagation()}>
-                      {history.length > 1 && (
-                        <button onClick={() => setProgressEx(ex.name)} style={{
-                          background: "none", border: "none", color: "#777",
-                          fontSize: 14, cursor: "pointer", lineHeight: 1, padding: "0 4px"
-                        }}>📈</button>
-                      )}
-                      <button onClick={() => removeExercise(exIdx)} style={{
-                        background: "none", border: "none", color: "#666",
-                        fontSize: 20, cursor: "pointer", lineHeight: 1, padding: "0 2px"
-                      }}>×</button>
-                    </div>
+                    <Icon name="chevDown" size={22} className={"chev" + (open ? " open" : "")} />
                   </div>
 
-                  {/* Collapsible body */}
-                  {!collapsed && (<>
-                    <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
-                      {ex.sets.map((set, setIdx) => (
-                        <div key={setIdx} style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <span style={{ fontSize: 10, color: "#777", width: 18, textAlign: "right" }}>{setIdx + 1}</span>
-                          {isCardio ? (<>
-                            <NumInput value={set.minutes} onChange={v => updateSet(exIdx, setIdx, "minutes", v)} placeholder="min" suffix="min" />
-                            <NumInput value={set.km} onChange={v => updateSet(exIdx, setIdx, "km", v)} placeholder="km" suffix="km" />
-                          </>) : (<>
-                            <NumInput value={set.weight} onChange={v => updateSet(exIdx, setIdx, "weight", v)} placeholder="kg" suffix="kg" />
-                            <NumInput value={set.reps} onChange={v => updateSet(exIdx, setIdx, "reps", v)} placeholder="reps" suffix="×" suffixBefore />
-                          </>)}
-                          {ex.sets.length > 1 && (
-                            <button onClick={() => removeSet(exIdx, setIdx)} style={{
-                              background: "none", border: "none", color: "#aaa",
-                              fontSize: 18, cursor: "pointer", lineHeight: 1, padding: 0
-                            }}>−</button>
-                          )}
+                  {open && (
+                    <div className="hist-body">
+                      {s.exercises.map((ex, i) => (
+                        <div className="hex" key={i} style={{ "--c": GROUP_COLORS[ex.group] || "#64748b" }}>
+                          <div className="name">
+                            <span>{ex.name}</span>
+                            <button onClick={() => setProgressEx(ex.name)} aria-label="Ver progreso"><Icon name="chart" size={20} /></button>
+                          </div>
+                          <div className="pills">
+                            {ex.sets.map((set, si) => setText(ex, set) && (
+                              <span className="pill" key={si}><i>{si + 1}</i>{setText(ex, set)}</span>
+                            ))}
+                          </div>
                         </div>
                       ))}
-                    </div>
-                    <button onClick={() => addSet(exIdx)} style={{
-                      marginTop: 8, background: "none", border: "1px solid #333",
-                      color: "#999", fontFamily: "inherit", fontSize: 9, letterSpacing: 2,
-                      padding: "5px 12px", cursor: "pointer", borderRadius: 1
-                    }}>+ SERIE</button>
-                  </>)}
-                </div>
-              );
-            })
-          )}
-
-          {/* Notes */}
-          <div style={{ marginTop: 4, marginBottom: 16 }}>
-            <div style={{ fontSize: 9, letterSpacing: 3, color: "#777", marginBottom: 6 }}>NOTAS</div>
-            <textarea
-              value={session.notes} onChange={e => updateNotes(e.target.value)}
-              placeholder="PR, sensaciones, peso corporal..."
-              style={{
-                width: "100%", background: "#141414", border: "1px solid #333",
-                color: "#f5f0e8", fontFamily: "inherit", fontSize: 12, padding: 10,
-                resize: "none", outline: "none", borderRadius: 1, minHeight: 60, lineHeight: 1.5
-              }}
-            />
-          </div>
-
-          {/* Add exercise toggle */}
-          <button onClick={() => setShowAddExercise(!showAddExercise)} style={{
-            width: "100%",
-            background: showAddExercise ? "#f5f0e8" : "none",
-            border: "1px solid #444",
-            color: showAddExercise ? "#0a0a0a" : "#f5f0e8",
-            fontFamily: "inherit", fontSize: 10, letterSpacing: 3,
-            padding: "13px", cursor: "pointer", borderRadius: 1
-          }}>
-            {showAddExercise ? "✕ CERRAR" : "+ AÑADIR EJERCICIO"}
-          </button>
-
-          {/* Add exercise panel */}
-          {showAddExercise && (
-            <div style={{ marginTop: 12 }}>
-
-              {/* Sub-tabs: Lista / Personalizado */}
-              <div style={{ display: "flex", marginBottom: 12, borderBottom: "1px solid #141414" }}>
-                {[["list", "LISTA"], ["custom", "PERSONALIZADO"]].map(([key, label]) => (
-                  <button key={key} onClick={() => setAddTab(key)} style={{
-                    background: "none", border: "none",
-                    color: addTab === key ? "#f5f0e8" : "#333",
-                    fontFamily: "inherit", fontSize: 9, letterSpacing: 2,
-                    padding: "8px 14px 7px", cursor: "pointer",
-                    borderBottom: addTab === key ? "1px solid #f5f0e8" : "1px solid transparent",
-                    marginBottom: -1
-                  }}>{label}</button>
-                ))}
-              </div>
-
-              {addTab === "list" && (<>
-                {/* Muscle group filter */}
-                <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 10 }}>
-                  {ALL_GROUPS.map(g => (
-                    <button key={g} onClick={() => setFilterGroup(g)} style={{
-                      background: filterGroup === g ? GROUP_COLORS[g] : "#111",
-                      border: "none",
-                      color: filterGroup === g ? "#fff" : "#444",
-                      fontFamily: "inherit", fontSize: 9, letterSpacing: 2,
-                      padding: "5px 11px", cursor: "pointer", borderRadius: 1,
-                      fontWeight: filterGroup === g ? 700 : 400
-                    }}>{g.toUpperCase()}</button>
-                  ))}
-                </div>
-
-                {/* Exercise list for selected group */}
-                <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                  {(EXERCISES_BY_GROUP[filterGroup] || []).map(name => {
-                    const last = getLastSession(data, name, selectedDate);
-                    return (
-                      <button key={name} onClick={() => addExercise(name, filterGroup)} style={{
-                        background: "#141414", border: "none", color: "#ddd",
-                        fontFamily: "inherit", fontSize: 12, padding: "11px 12px",
-                        textAlign: "left", cursor: "pointer", borderRadius: 1,
-                        display: "flex", justifyContent: "space-between", alignItems: "center",
-                        borderLeft: `2px solid ${GROUP_COLORS[filterGroup]}`
-                      }}>
-                        <span>{name}</span>
-                        <span style={{ fontSize: 10, color: "#999", textAlign: "right" }}>
-                          {last?.maxWeight ? `${last.maxWeight}kg` : ""}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </>)}
-
-              {addTab === "custom" && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                  {/* Zone selector */}
-                  <div>
-                    <div style={{ fontSize: 9, letterSpacing: 3, color: "#999", marginBottom: 8 }}>ZONA MUSCULAR</div>
-                    <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                      {ALL_GROUPS.map(g => (
-                        <button key={g} onClick={() => setCustomGroup(g)} style={{
-                          background: customGroup === g ? GROUP_COLORS[g] : "#111",
-                          border: customGroup === g ? "none" : "1px solid #1e1e1e",
-                          color: customGroup === g ? "#fff" : "#444",
-                          fontFamily: "inherit", fontSize: 9, letterSpacing: 2,
-                          padding: "6px 12px", cursor: "pointer", borderRadius: 1,
-                          fontWeight: customGroup === g ? 700 : 400
-                        }}>{g.toUpperCase()}</button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Custom name input */}
-                  <div>
-                    <div style={{ fontSize: 9, letterSpacing: 3, color: "#999", marginBottom: 8 }}>NOMBRE DEL EJERCICIO</div>
-                    <div style={{ display: "flex", gap: 8 }}>
-                      <input
-                        value={customName}
-                        onChange={e => setCustomName(e.target.value)}
-                        onKeyDown={e => e.key === "Enter" && addCustomExercise()}
-                        placeholder="Ej: Face pull..."
-                        style={{
-                          flex: 1, background: "#141414", border: "1px solid #333",
-                          color: "#f5f0e8", fontFamily: "inherit", fontSize: 13,
-                          padding: "9px 10px", outline: "none", borderRadius: 1
-                        }}
-                      />
-                      <button onClick={addCustomExercise} style={{
-                        background: customGroup ? GROUP_COLORS[customGroup] : "#1a1a1a",
-                        border: "none", color: "#fff",
-                        fontFamily: "inherit", fontSize: 10, letterSpacing: 2,
-                        padding: "9px 16px", cursor: "pointer", borderRadius: 1, fontWeight: 700
-                      }}>ADD</button>
-                    </div>
-                  </div>
-
-                  {/* Preview */}
-                  {customName.trim() && (
-                    <div style={{
-                      padding: "10px 12px", background: "#141414",
-                      borderLeft: `2px solid ${GROUP_COLORS[customGroup] || "#888"}`,
-                      fontSize: 12, display: "flex", justifyContent: "space-between"
-                    }}>
-                      <span>{customName.trim()}</span>
-                      <span style={{ fontSize: 9, letterSpacing: 2, color: GROUP_COLORS[customGroup] || "#888" }}>
-                        {customGroup.toUpperCase()}
-                      </span>
+                      {s.notes && <div className="hnote">{s.notes}</div>}
+                      <div className="hist-actions">
+                        <button className="btn-soft" onClick={() => { setSelectedDate(date); setTab("train"); }}>
+                          <Icon name="edit" size={18} /> Editar día
+                        </button>
+                        <button className="btn-soft btn-danger" onClick={() => deleteSession(date)}>
+                          <Icon name="trash" size={18} /> Eliminar
+                        </button>
+                      </div>
                     </div>
                   )}
-                </div>
-              )}
-            </div>
-          )}
+                </section>
+              );
+            })}
+          </div>
+        ))}
+      </>)}
+
+      {/* ═════════ AJUSTES ═════════ */}
+      {tab === "settings" && (<>
+        <header className="top">
+          <div>
+            <div className="eyebrow">Preferencias y datos</div>
+            <h1>Ajustes</h1>
+          </div>
+        </header>
+
+        <div className="label">Apariencia</div>
+        <section className="card set-theme">
+          <div className="seg">
+            {[["auto", "Auto"], ["light", "Claro"], ["dark", "Oscuro"]].map(([k, l]) => (
+              <button key={k} className={theme === k ? "on" : ""} onClick={() => setTheme(k)}>{l}</button>
+            ))}
+          </div>
+        </section>
+
+        <div className="label">Copia de seguridad</div>
+        <section className="card set-card">
+          <button className="set-item" onClick={exportData}>
+            <span className="ico"><Icon name="download" size={22} /></span>
+            <span>Exportar datos<small>Descarga un archivo .json con todo</small></span>
+          </button>
+          <label className="set-item" style={{ cursor: "pointer" }}>
+            <span className="ico"><Icon name="upload" size={22} /></span>
+            <span>Importar datos<small>Recupera una copia o cambia de móvil</small></span>
+            <input type="file" accept=".json,application/json" onChange={importData} style={{ display: "none" }} />
+          </label>
+        </section>
+        <p style={{ color: "var(--muted)", fontSize: 14, margin: "4px 6px" }}>
+          Tus {Object.keys(data).length} sesiones se guardan solo en este dispositivo. Exporta de vez en cuando por seguridad.
+        </p>
+      </>)}
+
+      {/* ═════════ Barra inferior ═════════ */}
+      <nav className="nav">
+        <div className="in">
+          {[["train", "Entreno", "dumbbell"], ["history", "Historial", "calendar"], ["settings", "Ajustes", "sliders"]].map(([k, l, ic]) => (
+            <button key={k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
+              <Icon name={ic} size={26} />{l}
+            </button>
+          ))}
         </div>
+      </nav>
+
+      {/* ═════════ Hoja: añadir ejercicio ═════════ */}
+      {sheet === "add" && (
+        <Sheet title="Añadir ejercicio" onClose={() => setSheet(null)}>
+          <input className="search" placeholder="Buscar ejercicio…" value={query} onChange={e => setQuery(e.target.value)} />
+          <div className="chips-row">
+            {["Todos", ...ALL_GROUPS].map(g => (
+              <button key={g} className={"gchip" + (filterGroup === g ? " on" : "") + (g === "Todos" ? " all" : "")}
+                style={{ "--c": GROUP_COLORS[g] }}
+                onClick={() => { setFilterGroup(g); if (g !== "Todos") setCustomGroup(g); }}>{g}</button>
+            ))}
+          </div>
+
+          {pickerList.map(c => {
+            const last = getLastSession(data, c.name, selectedDate);
+            const already = session.exercises.some(e => e.name === c.name);
+            return (
+              <button key={c.name} className={"pick" + (already ? " added" : "")} style={{ "--c": GROUP_COLORS[c.group] }}
+                onClick={() => addExercise(c.name, c.group)}>
+                <span className="t">
+                  <b>{c.name}</b>
+                  <span>{c.group}{last?.maxWeight ? ` · última vez ${fmtDec(last.maxWeight)} kg` : ""}</span>
+                </span>
+                <span className="plus"><Icon name={already ? "check" : "plus"} size={24} /></span>
+              </button>
+            );
+          })}
+          {pickerList.length === 0 && <p style={{ color: "var(--muted)", textAlign: "center", padding: 16 }}>Sin resultados. Créalo abajo.</p>}
+
+          <div className="create">
+            <h4>¿No está? Crea uno nuevo</h4>
+            <input className="search" placeholder="Nombre del ejercicio" value={customName} onChange={e => setCustomName(e.target.value)} />
+            <div className="chips-row" style={{ paddingBottom: 8 }}>
+              {ALL_GROUPS.map(g => (
+                <button key={g} className={"gchip" + (customGroup === g ? " on" : "")} style={{ "--c": GROUP_COLORS[g], boxShadow: "none", background: customGroup === g ? undefined : "var(--card-2)" }}
+                  onClick={() => setCustomGroup(g)}>{g}</button>
+              ))}
+            </div>
+            <button className="btn-primary" disabled={!customName.trim()} onClick={() => addExercise(customName.trim(), customGroup)}>
+              Crear y añadir
+            </button>
+          </div>
+        </Sheet>
       )}
 
-      {/* ── PROGRESS MODAL ── */}
+      {/* ═════════ Hoja: progreso ═════════ */}
       {progressEx && (
-        <div style={{
-          position: "fixed", inset: 0, background: "#000000ee",
-          zIndex: 200, display: "flex", alignItems: "flex-end"
-        }} onClick={() => setProgressEx(null)}>
-          <div style={{
-            width: "100%", maxWidth: 480, margin: "0 auto",
-            background: "#141414", borderTop: "1px solid #222",
-            padding: "20px 20px 40px",
-          }} onClick={e => e.stopPropagation()}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16 }}>
-              <div>
-                <div style={{ fontSize: 9, letterSpacing: 3, color: "#999", marginBottom: 4 }}>PROGRESIÓN</div>
-                <div style={{ fontSize: 16, fontWeight: 700 }}>{progressEx}</div>
-              </div>
-              <button onClick={() => setProgressEx(null)} style={{
-                background: "none", border: "none", color: "#999",
-                fontSize: 22, cursor: "pointer", lineHeight: 1
-              }}>×</button>
-            </div>
-            <ProgressChart data={getProgressHistory(data, progressEx)} />
+        <Sheet title={progressEx} onClose={() => setProgressEx(null)}>
+          <div className="seg">
+            <button className={metric === "peso" ? "on" : ""} onClick={() => setMetric("peso")}>Peso máximo</button>
+            <button className={metric === "volumen" ? "on" : ""} onClick={() => setMetric("volumen")}>Volumen</button>
           </div>
-        </div>
-      )}
-
-      {/* ── HISTORY VIEW ── */}
-      {view === "history" && (
-        <div style={{ padding: "0 20px" }}>
-          {sortedDates.length === 0 ? (
-            <div style={{ textAlign: "center", padding: "60px 0", color: "#aaa" }}>
-              <div style={{ fontSize: 10, letterSpacing: 3 }}>SIN SESIONES GUARDADAS</div>
-            </div>
-          ) : (
-            <div style={{ paddingTop: 12 }}>
-              {sortedDates.map(date => {
-                const s = data[date];
-                const groups = [...new Set(s.exercises.map(e => e.group).filter(Boolean))];
-                const vol = s.exercises.reduce((sum, ex) =>
-                  sum + ex.sets.reduce((ss, set) =>
-                    (set.weight && set.reps) ? ss + parseFloat(set.weight) * parseInt(set.reps) : ss, 0), 0);
-                const collapsed = collapsedHistory[date];
-                return (
-                  <div key={date} style={{ borderBottom: "1px solid #2a2a2a", paddingBottom: 16, marginBottom: 16 }}>
-                    {/* Clickable header */}
-                    <div
-                      onClick={() => setCollapsedHistory(prev => ({ ...prev, [date]: !prev[date] }))}
-                      style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: collapsed ? 0 : 8, cursor: "pointer" }}
-                    >
-                      <div>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <span style={{ fontSize: 16, fontWeight: 700 }}>{formatDate(date)}</span>
-                          <span style={{ fontSize: 10, color: "#555" }}>{collapsed ? "▶" : "▼"}</span>
-                        </div>
-                        <div style={{ fontSize: 9, color: "#777", marginTop: 2, letterSpacing: 2 }}>
-                          {s.exercises.length} EJERC · {s.exercises.reduce((n, e) => n + e.sets.length, 0)} SERIES
-                          {vol > 0 && ` · ${Math.round(vol).toLocaleString()} KG`}
-                        </div>
-                      </div>
-                      <button onClick={e => { e.stopPropagation(); deleteSession(date); }} style={{
-                        background: "none", border: "none", color: "#777",
-                        fontSize: 20, cursor: "pointer", padding: 0, lineHeight: 1
-                      }}>×</button>
-                    </div>
-
-                    {!collapsed && (<>
-                      {/* Group tags */}
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 10 }}>
-                        {groups.map(g => (
-                          <span key={g} style={{
-                            fontSize: 8, letterSpacing: 2, padding: "2px 8px",
-                            background: "#1a1a1a", color: GROUP_COLORS[g] || "#555", borderRadius: 1
-                          }}>{g.toUpperCase()}</span>
-                        ))}
-                      </div>
-
-                      {/* Exercise summary */}
-                      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                      {s.exercises.map((ex, i) => {
-                        const isCardio = ex.group === "Cardio";
-                        const color = GROUP_COLORS[ex.group] || "#555";
-                        const hasHistory = !isCardio && getProgressHistory(data, ex.name).length > 1;
-                        const sets = isCardio
-                          ? ex.sets.map(s => [s.minutes && `${s.minutes}min`, s.km && `${s.km}km`].filter(Boolean).join(" ")).filter(Boolean)
-                          : ex.sets.map(s => [s.weight && `${s.weight}kg`, s.reps && `×${s.reps}`].filter(Boolean).join("")).filter(Boolean);
-                        return (
-                          <div key={i} style={{ paddingLeft: 10, borderLeft: `2px solid ${color}44` }}>
-                            <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 3 }}>
-                              <span
-                                onClick={hasHistory ? () => setProgressEx(ex.name) : undefined}
-                                style={{ fontSize: 13, fontWeight: 600, color: "#ddd", cursor: hasHistory ? "pointer" : "default" }}
-                              >{ex.name}{hasHistory ? " 📈" : ""}</span>
-                              <span style={{ fontSize: 8, letterSpacing: 2, color }}>{(ex.group||"").toUpperCase()}</span>
-                            </div>
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-                              {sets.map((s, si) => (
-                                <span key={si} style={{
-                                  fontSize: 11, color: "#999", background: "#1a1a1a",
-                                  padding: "2px 7px", borderRadius: 2
-                                }}>{si+1}. {s}</span>
-                              ))}
-                            </div>
-                          </div>
-                        );
-                      })}
-                      </div>
-                      {s.notes && (
-                        <div style={{ marginTop: 8, fontSize: 11, color: "#888", fontStyle: "italic" }}>{s.notes}</div>
-                      )}
-                    </>)}
-                  </div>
-                );
-              })}
+          <div className="chart-card"><ProgressChart points={chartPoints} unit={chartUnit} /></div>
+          {chartPoints.length > 1 && (
+            <div className="kpis">
+              <div className="stat"><b>{fmtNum(Math.max(...cVals))}</b><span>Récord kg</span></div>
+              <div className="stat"><b>{chartPoints.length}</b><span>Sesiones</span></div>
+              <div className="stat"><b style={{ color: change >= 0 ? "var(--ok)" : "var(--danger)" }}>{change >= 0 ? "+" : ""}{fmtNum(change)}</b><span>Cambio kg</span></div>
             </div>
           )}
-        </div>
+        </Sheet>
       )}
-    </div>
-  );
-}
 
-function Stat({ label, value }) {
-  return (
-    <div>
-      <div style={{ fontSize: 18, fontWeight: 700 }}>{value}</div>
-      <div style={{ fontSize: 8, color: "#777", letterSpacing: 2 }}>{label.toUpperCase()}</div>
-    </div>
-  );
-}
-
-function ProgressChart({ data }) {
-  if (!data || data.length < 2) return null;
-  const W = 320, H = 140, PL = 36, PR = 12, PT = 10, PB = 30;
-  const weights = data.map(d => d.maxWeight);
-  const minW = Math.min(...weights);
-  const maxW = Math.max(...weights);
-  const range = maxW - minW || 1;
-  const cW = W - PL - PR;
-  const cH = H - PT - PB;
-
-  const pts = data.map((d, i) => ({
-    x: PL + (i / (data.length - 1)) * cW,
-    y: PT + cH - ((d.maxWeight - minW) / range) * cH,
-    ...d
-  }));
-
-  const pathD = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
-  const areaD = `${pathD} L ${pts[pts.length-1].x} ${PT+cH} L ${pts[0].x} ${PT+cH} Z`;
-
-  // Y axis labels
-  const yLabels = [minW, minW + range/2, maxW].map((v, i) => ({
-    y: PT + cH - (i * cH / 2),
-    label: Math.round(v) + "kg"
-  }));
-
-  // X axis: show first, middle, last date
-  const xLabels = [0, Math.floor((data.length-1)/2), data.length-1].map(i => ({
-    x: PL + (i / (data.length-1)) * cW,
-    label: formatDate(data[i].date).slice(0,5)
-  }));
-
-  return (
-    <div>
-      <svg width="100%" viewBox={`0 0 ${W} ${H}`} style={{ display: "block" }}>
-        {/* Grid lines */}
-        {yLabels.map((l, i) => (
-          <line key={i} x1={PL} y1={l.y} x2={W-PR} y2={l.y}
-            stroke="#1a1a1a" strokeWidth="1" />
-        ))}
-        {/* Area fill */}
-        <path d={areaD} fill="#ef444411" />
-        {/* Line */}
-        <path d={pathD} fill="none" stroke="#ef4444" strokeWidth="2" strokeLinejoin="round" />
-        {/* Points */}
-        {pts.map((p, i) => (
-          <circle key={i} cx={p.x} cy={p.y} r="3" fill="#ef4444" />
-        ))}
-        {/* Y labels */}
-        {yLabels.map((l, i) => (
-          <text key={i} x={PL-4} y={l.y+4} textAnchor="end"
-            fontSize="8" fill="#444" fontFamily="Courier New">
-            {l.label}
-          </text>
-        ))}
-        {/* X labels */}
-        {xLabels.map((l, i) => (
-          <text key={i} x={l.x} y={H-4} textAnchor="middle"
-            fontSize="8" fill="#444" fontFamily="Courier New">
-            {l.label}
-          </text>
-        ))}
-      </svg>
-      {/* PR badge */}
-      <div style={{ marginTop: 12, display: "flex", gap: 16 }}>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 700, color: "#ef4444" }}>{Math.max(...weights)}kg</div>
-          <div style={{ fontSize: 8, letterSpacing: 2, color: "#999" }}>RÉCORD</div>
-        </div>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 700 }}>{data.length}</div>
-          <div style={{ fontSize: 8, letterSpacing: 2, color: "#999" }}>SESIONES</div>
-        </div>
-        <div>
-          <div style={{ fontSize: 18, fontWeight: 700, color: weights[weights.length-1] >= weights[0] ? "#22c55e" : "#ef4444" }}>
-            {weights[weights.length-1] >= weights[0] ? "+" : ""}{Math.round(weights[weights.length-1] - weights[0])}kg
-          </div>
-          <div style={{ fontSize: 8, letterSpacing: 2, color: "#999" }}>PROGRESO</div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function NumInput({ value, onChange, placeholder, suffix, suffixBefore }) {
-  return (
-    <div style={{ display: "flex", alignItems: "center", gap: 3 }}>
-      {suffixBefore && <span style={{ fontSize: 11, color: "#777", width: 12 }}>{suffix}</span>}
-      <input
-        type="number" value={value}
-        onChange={e => onChange(e.target.value)}
-        placeholder={placeholder}
-        inputMode="decimal"
-        style={{
-          width: 62, background: "#1a1a1a", border: "1px solid #333",
-          color: "#f5f0e8", fontFamily: "inherit", fontSize: 15, fontWeight: 700,
-          padding: "7px 4px", outline: "none", borderRadius: 1, textAlign: "center"
-        }}
-      />
-      {!suffixBefore && <span style={{ fontSize: 11, color: "#777", width: 22 }}>{suffix}</span>}
+      {toast && <div className="toast">{toast}</div>}
     </div>
   );
 }

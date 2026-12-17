@@ -8,14 +8,15 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['icon-192.png', 'icon-512.png'],
+      includeAssets: ['icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'favicon.png'],
       manifest: {
         name: 'Diario de Entrenamiento',
         short_name: 'Gimnasio',
         description: 'Seguimiento de ejercicios y pesos del gimnasio',
-        theme_color: '#0a0a0a',
-        background_color: '#0a0a0a',
+        theme_color: '#0a0f1e',
+        background_color: '#0a0f1e',
         display: 'standalone',
+        lang: 'es',
         orientation: 'portrait',
         start_url: '/gym-tracker/',
         icons: [
@@ -24,7 +25,7 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg}']
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}']
       }
     })
   ]
